@@ -22,12 +22,14 @@
   </head>
   <body>
     <div id="root"></div>
-    <footer class="budget-help" aria-labelledby="budget-help-heading">
-      <h2 id="budget-help-heading">Budget Sankey Diagram Maker</h2>
-      <noscript><p>Enable JavaScript to open the budget editor.</p></noscript>
-      <p>Add flows one at a time or paste lines such as <code>Salary [2400] Budget</code>. Each band’s width represents the amount of money flowing between categories.</p>
-      <p>Diagrams are saved in your browser. Export a PNG or SVG to share a visual, or a JSON file to back up your diagram and import it later.</p>
-    </footer>
+    <noscript>
+      <main class="budget-help">
+        <h1>Budget Sankey Diagram Maker</h1>
+        <p>Enable JavaScript to open the budget editor.</p>
+        <p>Add flows one at a time or paste lines such as <code>Salary [2400] Budget</code>. Each band’s width represents the amount of money flowing between categories.</p>
+        <p>Diagrams are saved in your browser. Export a PNG or SVG to share a visual, or a JSON file to back up your diagram and import it later.</p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
