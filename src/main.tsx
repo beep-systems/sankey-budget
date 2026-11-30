@@ -9,7 +9,6 @@ import { downloadDiagramImage } from './download'
 import Editor from './Editor'
 import { createDiagram, createWorkspace, downloadDiagram, importDiagram, message, readWorkspace } from './model'
 import type { Diagram, Selection, Workspace } from './model'
-import './styles.css'
 
 const storageKey = 'sankey-workbench:workspace'
 const themeKey = 'sankey-workbench:theme'

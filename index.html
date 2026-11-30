@@ -3,12 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="A local budget editor for visualizing money flows with Sankey diagrams." />
+    <title>Budget Sankey Diagram Maker | BeepSystems</title>
+    <meta name="description" content="Create a budget Sankey diagram to visualize income, expenses, and savings. Edit flows in your browser and export your diagram as PNG, SVG, or JSON." />
+    <link rel="canonical" href="https://budget.beep.systems/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="BeepSystems" />
+    <meta property="og:url" content="https://budget.beep.systems/" />
+    <meta property="og:title" content="Budget Sankey Diagram Maker | BeepSystems" />
+    <meta property="og:description" content="Create a budget Sankey diagram to visualize income, expenses, and savings. Edit flows in your browser and export your diagram as PNG, SVG, or JSON." />
+    <meta property="og:image" content="https://budget.beep.systems/budget-preview.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Sankey diagram showing salary and side income flowing into a budget for housing, expenses, and savings." />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/svg+xml" href="/src/budget-mark.svg?no-inline" />
-    <title>Budget · BeepSystems</title>
+    <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <div id="root"></div>
+    <footer class="budget-help" aria-labelledby="budget-help-heading">
+      <h2 id="budget-help-heading">Budget Sankey Diagram Maker</h2>
+      <noscript><p>Enable JavaScript to open the budget editor.</p></noscript>
+      <p>Add flows one at a time or paste lines such as <code>Salary [2400] Budget</code>. Each band’s width represents the amount of money flowing between categories.</p>
+      <p>Diagrams are saved in your browser. Export a PNG or SVG to share a visual, or a JSON file to back up your diagram and import it later.</p>
+    </footer>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

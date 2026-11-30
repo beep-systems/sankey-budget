@@ -107,6 +107,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 #root { min-height: 100dvh; display: flex; flex-direction: column; }
+#root:empty { display: none; }
 h1, h2, h3, h4, p, dl, dd { margin: 0; }
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
@@ -124,12 +125,15 @@ svg { flex: none; vertical-align: middle; }
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
-.top-bar-content, main {
+.top-bar-content, main, .budget-help {
   width: 100%;
   max-width: 1760px;
   margin-inline: auto;
   padding-inline: clamp(18px, 3vw, 44px);
 }
+.budget-help { padding-block: 24px 32px; border-top: 1px solid var(--line); }
+.budget-help h2 { font-size: 1.125rem; }
+.budget-help p { max-width: 74ch; margin-top: 8px; color: var(--muted); line-height: 1.55; }
 .top-bar-content {
   display: flex;
   align-items: center;
@@ -393,7 +397,7 @@ dialog input { padding: 8px; }
   .chart-canvas { min-height: 376px; }
 }
 @media (max-width: 390px) {
-  .top-bar-content, main { padding-inline: 12px; }
+  .top-bar-content, main, .budget-help { padding-inline: 12px; }
   .top-bar-content { gap: 10px; }
   .brand { min-width: 114px; }
   .file-actions { gap: 5px; }
