@@ -7,7 +7,6 @@ import type { ChartSettingsValues } from './ChartSettings'
 import { flowStageName, formatAmount, orderFlows } from './model'
 import type { Diagram, Flow, Node, Selection } from './model'
 
-const colors = ['#5573e8', '#8b72da', '#3674d8', '#098e80', '#5a73d9', '#ba7637', '#a75d9d', '#4184a0']
 const backgroundDotsKey = 'sankey-workbench:background-dots'
 const stageHeadingsKey = 'sankey-workbench:stage-headings'
 const nodeValuesKey = 'sankey-workbench:node-values'
@@ -324,7 +323,8 @@ function useChartPan(canvasRef: RefObject<HTMLDivElement | null>, svgRef: RefObj
   }, [canvasRef, svgRef, enabled])
 }
 
-export default function Chart({ diagram, selection, onSelect, svgRef, settings, onHeightChange }: {
+export default function Chart({ diagram, nodeColors, selection, onSelect, svgRef, settings, onHeightChange }: {
+  nodeColors: ReadonlyMap<string, string>
   diagram: Diagram; selection: Selection | null; onSelect: (value: Selection) => void
   svgRef: RefObject<SVGSVGElement | null>; settings: ChartSettingsValues; onHeightChange: (height: number | undefined) => void
 }) {
@@ -402,8 +402,8 @@ export default function Chart({ diagram, selection, onSelect, svgRef, settings, 
         <defs>
           {graph.links.map((link, index) => <linearGradient id={`${gradientPrefix}-${index}`} key={link.id}
             gradientUnits="userSpaceOnUse" x1={link.source.x1} x2={link.target.x0} y1={0} y2={0}>
-            <stop offset="0%" stopColor={colors[link.source.index! % colors.length]} />
-            <stop offset="100%" stopColor={colors[link.target.index! % colors.length]} />
+            <stop offset="0%" stopColor={nodeColors.get(link.source.id)} />
+            <stop offset="100%" stopColor={nodeColors.get(link.target.id)} />
           </linearGradient>)}
         </defs>
         {graph.stageTitles && <g className="chart-stages" aria-hidden="true">
@@ -428,7 +428,7 @@ export default function Chart({ diagram, selection, onSelect, svgRef, settings, 
               opacity={selected ? .73 : related ? .49 : .28} />
           </g>
         })}
-        {graph.nodes.map((node, index) => {
+        {graph.nodes.map((node) => {
           const current = { kind: 'node', id: node.id } as const
           const selected = selection?.kind === 'node' && selection.id === node.id
           const related = selectedFlow?.source === node.id || selectedFlow?.target === node.id
@@ -437,7 +437,7 @@ export default function Chart({ diagram, selection, onSelect, svgRef, settings, 
             onClick={() => onSelect(current)} onKeyDown={(event) => activate(event, () => onSelect(current))}>
             <title>{node.name} · {formatAmount(node.value!, diagram.unit)}</title>
             <rect className="node-mark" x={node.x0} y={node.y0} width={nodeWidth}
-              height={Math.max(1, node.y1! - node.y0!)} rx={3} fill={colors[index % colors.length]} />
+              height={Math.max(1, node.y1! - node.y0!)} rx={3} fill={nodeColors.get(node.id)} />
             <text textAnchor="middle" fontSize={nodeNameFontSize} x={(node.x0! + node.x1!) / 2} y={node.y0! - 11}>
               {nodeCaption(node.name)}
               {showNodeValues && <tspan className="node-value" fontSize={nodeValueFontSize} fontWeight={500}>

@@ -1,6 +1,6 @@
 import { downloadFile } from './download'
 
-export type Node = { id: string; name: string; note: string }
+export type Node = { id: string; name: string; note: string; color?: string }
 export type Flow = { id: string; source: string; target: string; amount: number; note: string }
 export type FlowStagePreference = { name?: string; collapsed?: boolean }
 export type Diagram = {
@@ -203,9 +203,9 @@ function setFlow(diagram: Diagram, id: string, input: FlowInput) {
     return id
   }
   const index = diagram.flows.findIndex((flow) => flow.id === id)
-  const flow = { id, source: nodeId(source), target: nodeId(target), amount, note: diagram.flows[index]?.note ?? '' }
-  if (index < 0) diagram.flows.push(flow)
-  else diagram.flows[index] = flow
+  const route = { source: nodeId(source), target: nodeId(target), amount }
+  if (index < 0) diagram.flows.push({ id, ...route, note: '' })
+  else diagram.flows[index] = { ...diagram.flows[index], ...route }
 }
 
 export function editFlow(diagram: Diagram, id: string, input: FlowInput) {
@@ -217,6 +217,17 @@ export function editFlow(diagram: Diagram, id: string, input: FlowInput) {
 
 export function removeFlow(diagram: Diagram, id: string) {
   return discardUnusedNodes({ ...diagram, flows: diagram.flows.filter((flow) => flow.id !== id) })
+}
+
+function readColor(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) throw new Error('Invalid color. Use #RRGGBB.')
+  return value.toLowerCase()
+}
+
+export function changeNodeColor(diagram: Diagram, id: string, value: string | undefined): Diagram {
+  const color = readColor(value)
+  return { ...diagram, nodes: diagram.nodes.map((node) => node.id === id ? { ...node, color } : node) }
 }
 
 export function reorderFlow(diagram: Diagram, id: string, overId: string): Diagram {
@@ -286,18 +297,22 @@ function requiredString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.trim() === value
 }
 
-function readNode(value: unknown): Node {
+function readNode(value: unknown, legacyColors: ReadonlyMap<string, string>): Node {
   if (!isRecord(value) || !requiredString(value.id) || !requiredString(value.name) || typeof value.note !== 'string') {
     throw new Error('The file contains an invalid node.')
   }
-  return { id: value.id, name: value.name, note: value.note }
+  const color = readColor(value.color) ?? legacyColors.get(value.id)
+  return { id: value.id, name: value.name, note: value.note, color }
 }
 
-function readFlow(value: unknown): Flow {
+function readFlow(value: unknown, legacyColors: Map<string, string>): Flow {
   if (!isRecord(value) || !requiredString(value.id) || !requiredString(value.source) ||
     !requiredString(value.target) || typeof value.amount !== 'number' || typeof value.note !== 'string') {
     throw new Error('The file contains an invalid flow.')
   }
+  // Older exports stored a color per ribbon. The first colored incoming flow supplies the node default.
+  const color = readColor(value.color)
+  if (color && !legacyColors.has(value.target)) legacyColors.set(value.target, color)
   return { id: value.id, source: value.source, target: value.target, amount: value.amount, note: value.note }
 }
 
@@ -320,8 +335,9 @@ function readDiagram(value: unknown): Diagram {
     !Array.isArray(value.nodes) || !Array.isArray(value.flows)) {
     throw new Error('Invalid diagram structure.')
   }
-  const nodes = value.nodes.map(readNode)
-  const flows = value.flows.map(readFlow)
+  const legacyColors = new Map<string, string>()
+  const flows = value.flows.map((flow) => readFlow(flow, legacyColors))
+  const nodes = value.nodes.map((node) => readNode(node, legacyColors))
   if (new Set(nodes.map((node) => node.id)).size !== nodes.length ||
     new Set(nodes.map((node) => node.name)).size !== nodes.length ||
     new Set(flows.map((flow) => flow.id)).size !== flows.length) {

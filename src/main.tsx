@@ -13,6 +13,7 @@ import type { Diagram, Selection, Workspace } from './model'
 const storageKey = 'sankey-workbench:workspace'
 const themeKey = 'sankey-workbench:theme'
 const panelsKey = 'sankey-workbench:collapsed-panels'
+const nodePalette = ['#5573e8', '#8b72da', '#3674d8', '#098e80', '#5a73d9', '#ba7637', '#a75d9d', '#4184a0']
 const brandMark = new URL('./budget-mark.svg?no-inline', import.meta.url).href
 type Theme = 'light' | 'dark'
 type SidePanel = 'flows' | 'details' | 'settings'
@@ -62,17 +63,16 @@ function DiagramWorkspace({ diagram, storageError, onChange, chartRef, collapsed
   const settings = useChartSettings()
   const [renderedHeight, setRenderedHeight] = useState<number>()
   const nodeIds = new Set(diagram.flows.flatMap(({ source, target }) => [source, target]))
+  const nodeColors = new Map(diagram.nodes.filter(({ id }) => nodeIds.has(id))
+    .map(({ id, color }, index) => [id, color ?? nodePalette[index % nodePalette.length]]))
   const flowsCollapsed = collapsedPanels.flows === true
   const detailsCollapsed = collapsedPanels.details === true
   const settingsCollapsed = collapsedPanels.settings === true
   const rightCollapsed = detailsCollapsed && settingsCollapsed
 
-  function showDetails(next: Selection, reveal = false) {
+  function showDetails(next: Selection) {
     setSelection(next)
-    if (detailsCollapsed) {
-      if (!reveal) return
-      setPanelCollapsed('details', false)
-    }
+    if (detailsCollapsed) return
     if (!window.matchMedia('(max-width: 1060px)').matches) return
     requestAnimationFrame(() => {
       const heading = document.getElementById('details-heading')
@@ -103,9 +103,9 @@ function DiagramWorkspace({ diagram, storageError, onChange, chartRef, collapsed
     </div>
     {detailsCollapsed && storageError && <div className="banner" role="alert">{storageError}</div>}
     <div className={`workspace-grid${flowsCollapsed ? ' is-left-collapsed' : ''}${rightCollapsed ? ' is-right-collapsed' : ''}`}>
-      <Editor diagram={diagram} selection={activeSelection} onSelect={(next) => showDetails(next, true)} onChange={onChange}
+      <Editor diagram={diagram} nodeColors={nodeColors} selection={activeSelection} onChange={onChange}
         collapsed={flowsCollapsed} onToggle={() => setPanelCollapsed('flows', !flowsCollapsed)} />
-      <Chart diagram={diagram} selection={activeSelection} onSelect={showDetails} svgRef={chartRef}
+      <Chart diagram={diagram} nodeColors={nodeColors} selection={activeSelection} onSelect={showDetails} svgRef={chartRef}
         settings={settings} onHeightChange={setRenderedHeight} />
       <div className="workspace-sidebar">
         <Details diagram={diagram} selection={activeSelection} storageError={storageError}

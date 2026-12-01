@@ -1,14 +1,14 @@
 import { closestCenter, DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core'
 import type { CollisionDetection, KeyboardCoordinateGetter } from '@dnd-kit/core'
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { ArrowRight, Braces, ChevronDown, GripVertical, List, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ArrowRight, Braces, ChevronDown, GripVertical, List, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import PanelHeader from './PanelHeader'
 import type { PanelControls } from './PanelHeader'
-import { displayUnit, editFlow, flowStageName, formatAmount, getFlowStages, message, newId, orderFlowStages, pasteFlows, removeFlow, reorderFlow, reorderFlowStage, updateFlowStage } from './model'
-import type { Diagram, Flow, FlowInput, FlowStagePreference, Selection } from './model'
+import { changeNodeColor, displayUnit, editFlow, flowStageName, formatAmount, getFlowStages, message, newId, orderFlowStages, pasteFlows, removeFlow, reorderFlow, reorderFlowStage, updateFlowStage } from './model'
+import type { Diagram, Flow, FlowInput, FlowStagePreference, Node, Selection } from './model'
 
 type Draft = { input: FlowInput; error?: string }
 
@@ -34,10 +34,28 @@ function listCollision(ids: readonly (string | number)[], contentRef: RefObject<
   }
 }
 
-function FlowRow({ id, index, input, error, unitLabel, active, autoFocus, reorderLabel, suggestionsId, onEdit, onRemove, onDetails, onLeave }: {
+function TargetColor({ target, color, onChange }: {
+  target: Node; color: string; onChange: (color?: string) => void
+}) {
+  const picker = useRef<HTMLInputElement>(null)
+  const label = `Target node color: ${target.name}`
+  return <div className="ribbon-color">
+    <label className="ribbon-swatch" title={label} style={{ backgroundColor: color }}>
+      <input ref={picker} type="color" aria-label={label} value={color}
+        onChange={(event) => onChange(event.target.value)} />
+    </label>
+    {target.color && <button type="button" className="icon-button" title="Reset node color"
+      aria-label={`Reset color for ${target.name}`} onClick={() => {
+        picker.current?.focus()
+        onChange()
+      }}><RotateCcw size={15} aria-hidden="true" /></button>}
+  </div>
+}
+
+function FlowRow({ id, index, input, error, unitLabel, active, autoFocus, reorderLabel, suggestionsId, onEdit, onRemove, colorControl, onLeave }: {
   id: string; index: number; input: FlowInput; error?: string; unitLabel: string; active: boolean
   autoFocus: boolean; reorderLabel?: string; suggestionsId: string
-  onEdit: (input: FlowInput) => void; onRemove: () => void; onDetails?: () => void; onLeave: () => void
+  onEdit: (input: FlowInput) => void; onRemove: () => void; colorControl?: ReactNode; onLeave: () => void
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id, disabled: { draggable: !reorderLabel, droppable: !reorderLabel } })
@@ -68,8 +86,7 @@ function FlowRow({ id, index, input, error, unitLabel, active, autoFocus, reorde
           onChange={(event) => onEdit({ ...input, amount: event.target.value })} />
         {unitLabel && <span title={unitLabel}>{unitLabel}</span>}
       </div>
-      {onDetails && <button type="button" className="text-button" aria-pressed={active}
-        onClick={onDetails}>Details</button>}
+      {colorControl}
       <button type="button" className="icon-button delete-flow" aria-label={`Delete flow ${index + 1}`}
         title="Delete flow" onClick={onRemove}><Trash2 size={16} /></button>
     </div>
@@ -77,8 +94,8 @@ function FlowRow({ id, index, input, error, unitLabel, active, autoFocus, reorde
   </li>
 }
 
-function SortableFlowList({ flowIds, flowById, nodeNames, unit, contentRef, onReorder, children }: {
-  flowIds: string[]; flowById: Map<string, Flow>; nodeNames: Map<string, string>; unit: string
+function SortableFlowList({ flowIds, flowById, nodesById, unit, contentRef, onReorder, children }: {
+  flowIds: string[]; flowById: Map<string, Flow>; nodesById: ReadonlyMap<string, Node>; unit: string
   contentRef: RefObject<HTMLDivElement | null>; onReorder: (id: string, overId: string) => void; children: ReactNode
 }) {
   const [draggedFlow, setDraggedFlow] = useState<Flow>()
@@ -117,9 +134,9 @@ function SortableFlowList({ flowIds, flowById, nodeNames, unit, contentRef, onRe
     {createPortal(<DragOverlay dropAnimation={null} style={{ pointerEvents: 'none' }}>
       {draggedFlow && <div className="flow-card flow-drag-preview" aria-hidden="true">
         <div className="flow-route">
-          <span>{nodeNames.get(draggedFlow.source)}</span>
+          <span>{nodesById.get(draggedFlow.source)?.name}</span>
           <ArrowRight size={14} />
-          <span>{nodeNames.get(draggedFlow.target)}</span>
+          <span>{nodesById.get(draggedFlow.target)?.name}</span>
         </div>
         <div className="flow-controls">
           <GripVertical size={16} />
@@ -245,8 +262,8 @@ function FlowStage({ stage, preference, count, active, sortable, onChange, child
   </section>
 }
 
-export default function Editor({ diagram, selection, onSelect, onChange, collapsed, onToggle }: PanelControls & {
-  diagram: Diagram; selection: Selection | null; onSelect: (selection: Selection) => void
+export default function Editor({ diagram, nodeColors, selection, onChange, collapsed, onToggle }: PanelControls & {
+  diagram: Diagram; selection: Selection | null; nodeColors: ReadonlyMap<string, string>
   onChange: (diagram: Diagram) => void
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
@@ -260,7 +277,7 @@ export default function Editor({ diagram, selection, onSelect, onChange, collaps
   const unitLabel = displayUnit(diagram.unit)
   const { nodes, flows } = diagram
   const stages = useMemo(() => getFlowStages({ nodes, flows }), [nodes, flows])
-  const nodeNames = new Map(nodes.map((node) => [node.id, node.name]))
+  const nodesById = new Map(nodes.map((node) => [node.id, node]))
   const flowById = new Map(flows.map((flow) => [flow.id, flow]))
   const pendingIds = new Set(newRows)
   const groups = new Map<number, string[]>()
@@ -316,18 +333,21 @@ export default function Editor({ diagram, selection, onSelect, onChange, collaps
 
   function renderRow(id: string, index: number, sortable: boolean) {
     const flow = flowById.get(id)
+    const source = flow && nodesById.get(flow.source)
+    const target = flow && nodesById.get(flow.target)
     const draft = drafts[id]
     const input = draft?.input ?? {
-      source: flow ? nodeNames.get(flow.source)! : '',
-      target: flow ? nodeNames.get(flow.target)! : '',
+      source: source?.name ?? '',
+      target: target?.name ?? '',
       amount: flow ? String(flow.amount / 100) : '',
     }
     const active = selection?.kind === 'flow' && selection.id === id
-    const reorderLabel = flow && sortable ? `${nodeNames.get(flow.source)} to ${nodeNames.get(flow.target)}` : undefined
+    const reorderLabel = source && target && sortable ? `${source.name} to ${target.name}` : undefined
     return <FlowRow key={id} id={id} index={index} input={input} error={draft?.error} unitLabel={unitLabel}
       active={active} autoFocus={!flow} reorderLabel={reorderLabel} suggestionsId={suggestionsId}
       onEdit={(updated) => change(id, updated)} onRemove={() => removeRow(id)}
-      onDetails={flow ? () => onSelect({ kind: 'flow', id }) : undefined} onLeave={() => leaveRow(id)} />
+      colorControl={target && <TargetColor target={target} color={nodeColors.get(target.id)!}
+        onChange={(color) => onChange(changeNodeColor(diagram, target.id, color))} />} onLeave={() => leaveRow(id)} />
   }
 
   function addRow() {
@@ -365,7 +385,7 @@ export default function Editor({ diagram, selection, onSelect, onChange, collaps
           return <FlowStage key={stage} stage={stage} preference={diagram.flowStages?.[stage]} count={ids.length}
             sortable={stageOrder.length > 1} active={selection?.kind === 'flow' && ids.includes(selection.id)}
             onChange={(patch) => onChange(updateFlowStage(diagram, stage, patch))}>
-            <SortableFlowList flowIds={ids} flowById={flowById} nodeNames={nodeNames} unit={diagram.unit}
+            <SortableFlowList flowIds={ids} flowById={flowById} nodesById={nodesById} unit={diagram.unit}
               contentRef={contentRef} onReorder={reorder}>
               {ids.map((id) => renderRow(id, flowIndexes.get(id)!, ids.length > 1))}
             </SortableFlowList>
