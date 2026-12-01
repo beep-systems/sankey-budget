@@ -4,7 +4,7 @@ import { ChartNoAxesCombined, Grip, Hash, Heading, Minus, Plus } from 'lucide-re
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, RefObject } from 'react'
 import type { ChartSettingsValues } from './ChartSettings'
-import { flowStageName, formatAmount } from './model'
+import { flowStageName, formatAmount, orderFlows } from './model'
 import type { Diagram, Flow, Node, Selection } from './model'
 
 const colors = ['#5573e8', '#8b72da', '#3674d8', '#098e80', '#5a73d9', '#ba7637', '#a75d9d', '#4184a0']
@@ -342,12 +342,13 @@ export default function Chart({ diagram, selection, onSelect, svgRef, settings, 
     return () => observer.disconnect()
   }, [])
 
-  const { nodes, flows, unit } = diagram
+  const { nodes, flows, flowStageOrder, unit } = diagram
+  const orderedFlows = useMemo(() => orderFlows({ nodes, flows, flowStageOrder }), [nodes, flows, flowStageOrder])
   const labelUnit = unit.length > 12 ? `${unit.slice(0, 11)}…` : unit
   const stagePreferences = showStageHeadings ? diagram.flowStages : false
-  const graph = useMemo(() => flows.length
-    ? layout(nodes, flows, width, showNodeValues ? labelUnit : undefined, spacing, heightPercent, stagePreferences) : null,
-    [nodes, flows, width, showNodeValues, labelUnit, spacing, heightPercent, stagePreferences])
+  const graph = useMemo(() => orderedFlows.length
+    ? layout(nodes, orderedFlows, width, showNodeValues ? labelUnit : undefined, spacing, heightPercent, stagePreferences) : null,
+    [nodes, orderedFlows, width, showNodeValues, labelUnit, spacing, heightPercent, stagePreferences])
   const { zoom, changeZoom } = useChartZoom(canvas, svgRef, !!graph)
   useChartPan(canvas, svgRef, !!graph)
   const zoomLabel = `${Math.round(zoom)}%`

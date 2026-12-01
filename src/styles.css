@@ -224,6 +224,7 @@ h2 { font-size: 1rem; line-height: 1.2; font-weight: 680; }
 .editor-content { padding: 13px; }
 .flow-rows { display: grid; gap: 8px; padding: 0; margin: 0 0 10px; list-style: none; }
 .flow-stage { margin-bottom: 8px; }
+.flow-stage.is-dragging { opacity: .4; }
 .flow-stage .flow-rows { margin: 6px 0 0; }
 .flow-stage-header {
   display: flex;
@@ -235,6 +236,7 @@ h2 { font-size: 1rem; line-height: 1.2; font-weight: 680; }
   background: var(--card-bg);
 }
 .flow-stage-header.is-active { border-color: var(--selected-border); background: var(--selected-bg); box-shadow: inset 2px 0 #5476e7; }
+.flow-stage-header.flow-stage-preview { gap: 7px; padding: 10px 8px; border-color: var(--accent); color: var(--action-text); box-shadow: 0 6px 20px #11182726; }
 .flow-stage-header h3 { flex: 1; min-width: 0; margin: 0; font-size: .875rem; }
 .flow-stage-toggle {
   display: flex;

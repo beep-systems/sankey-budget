@@ -1,5 +1,5 @@
 import { closestCenter, DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core'
-import type { CollisionDetection } from '@dnd-kit/core'
+import type { CollisionDetection, KeyboardCoordinateGetter } from '@dnd-kit/core'
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { ArrowRight, Braces, ChevronDown, GripVertical, List, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useId, useMemo, useRef, useState } from 'react'
@@ -7,10 +7,32 @@ import type { ReactNode, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import PanelHeader from './PanelHeader'
 import type { PanelControls } from './PanelHeader'
-import { displayUnit, editFlow, flowStageName, formatAmount, getFlowStages, message, newId, pasteFlows, removeFlow, reorderFlow, updateFlowStage } from './model'
+import { displayUnit, editFlow, flowStageName, formatAmount, getFlowStages, message, newId, orderFlowStages, pasteFlows, removeFlow, reorderFlow, reorderFlowStage, updateFlowStage } from './model'
 import type { Diagram, Flow, FlowInput, FlowStagePreference, Selection } from './model'
 
 type Draft = { input: FlowInput; error?: string }
+
+function useListSensors(coordinateGetter: KeyboardCoordinateGetter = sortableKeyboardCoordinates) {
+  return useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter }),
+  )
+}
+
+function listCollision(ids: readonly (string | number)[], contentRef: RefObject<HTMLDivElement | null>): CollisionDetection {
+  return (args) => {
+    const pointer = args.pointerCoordinates
+    if (!pointer) return closestCenter(args)
+    const content = contentRef.current?.getBoundingClientRect()
+    const first = args.droppableRects.get(ids[0])
+    const last = args.droppableRects.get(ids[ids.length - 1])
+    if (!content || !first || !last || pointer.x < first.left || pointer.x > first.right ||
+      pointer.y < Math.max(first.top, content.top) || pointer.y > Math.min(last.bottom, content.bottom)) return []
+
+    const hits = pointerWithin(args)
+    return hits.length ? hits : closestCenter(args)
+  }
+}
 
 function FlowRow({ id, index, input, error, unitLabel, active, autoFocus, reorderLabel, suggestionsId, onEdit, onRemove, onDetails, onLeave }: {
   id: string; index: number; input: FlowInput; error?: string; unitLabel: string; active: boolean
@@ -61,24 +83,9 @@ function SortableFlowList({ flowIds, flowById, nodeNames, unit, contentRef, onRe
 }) {
   const [draggedFlow, setDraggedFlow] = useState<Flow>()
   const sortId = useId()
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-  )
-  const detectCollision: CollisionDetection = (args) => {
-    const pointer = args.pointerCoordinates
-    if (!pointer) return closestCenter(args)
-    const content = contentRef.current?.getBoundingClientRect()
-    const first = args.droppableRects.get(flowIds[0])
-    const last = args.droppableRects.get(flowIds[flowIds.length - 1])
-    if (!content || !first || !last || pointer.x < first.left || pointer.x > first.right ||
-      pointer.y < Math.max(first.top, content.top) || pointer.y > Math.min(last.bottom, content.bottom)) return []
+  const sensors = useListSensors()
 
-    const hits = pointerWithin(args)
-    return hits.length ? hits : closestCenter(args)
-  }
-
-  return <DndContext id={sortId} sensors={sensors} collisionDetection={detectCollision}
+  return <DndContext id={sortId} sensors={sensors} collisionDetection={listCollision(flowIds, contentRef)}
     onDragStart={({ active }) => setDraggedFlow(flowById.get(String(active.id)))}
     onDragEnd={({ active, over }) => {
       setDraggedFlow(undefined)
@@ -123,8 +130,64 @@ function SortableFlowList({ flowIds, flowById, nodeNames, unit, contentRef, onRe
   </DndContext>
 }
 
-function FlowStage({ stage, preference, count, active, onChange, children }: {
-  stage: number; preference?: FlowStagePreference; count: number; active: boolean
+function SortableFlowStages({ stages, preferences, contentRef, onReorder, children }: {
+  stages: number[]; preferences: Diagram['flowStages']; contentRef: RefObject<HTMLDivElement | null>
+  onReorder: (stage: number, overStage: number) => void; children: ReactNode
+}) {
+  const [draggedStage, setDraggedStage] = useState<number>()
+  const sortId = useId()
+  const sensors = useListSensors((event, { active, context }) => {
+    if (event.code !== 'ArrowUp' && event.code !== 'ArrowDown') return
+    event.preventDefault()
+    const current = stages.indexOf(Number(context.over?.id ?? active))
+    const next = stages[current + (event.code === 'ArrowUp' ? -1 : 1)]
+    const rect = context.droppableRects.get(next)
+    if (!rect || !context.collisionRect) return
+    // Align centers so one key press moves one slot even when expanded groups have different heights.
+    return { x: rect.left, y: rect.top + (rect.height - context.collisionRect.height) / 2 }
+  })
+  const stageName = (id: number) => flowStageName(id, preferences?.[id])
+
+  return <DndContext id={sortId} sensors={sensors} collisionDetection={listCollision(stages, contentRef)}
+    onDragStart={({ active }) => setDraggedStage(Number(active.id))}
+    onDragEnd={({ active, over }) => {
+      setDraggedStage(undefined)
+      if (over) onReorder(Number(active.id), Number(over.id))
+    }}
+    onDragCancel={() => setDraggedStage(undefined)}
+    accessibility={{
+      screenReaderInstructions: {
+        draggable: 'Press Space or Enter to pick up a stage. Use the up and down arrow keys to move it. Press Space or Enter to drop it, or Escape to cancel.',
+      },
+      announcements: {
+        onDragStart({ active }) {
+          return `Picked up ${stageName(Number(active.id))}.`
+        },
+        onDragOver({ over }) {
+          return over ? `Stage position ${stages.indexOf(Number(over.id)) + 1} of ${stages.length}.` : undefined
+        },
+        onDragEnd({ active, over }) {
+          return over ? `${stageName(Number(active.id))} placed at position ${stages.indexOf(Number(over.id)) + 1}.` : 'Stage reordering cancelled.'
+        },
+        onDragCancel() {
+          return 'Stage reordering cancelled.'
+        },
+      },
+    }}>
+    <SortableContext items={stages} strategy={verticalListSortingStrategy}>
+      {children}
+    </SortableContext>
+    {createPortal(<DragOverlay dropAnimation={null} style={{ pointerEvents: 'none' }}>
+      {draggedStage !== undefined && <div className="flow-stage-header flow-stage-preview" aria-hidden="true">
+        <GripVertical size={16} />
+        <span className="flow-stage-title">{stageName(draggedStage)}</span>
+      </div>}
+    </DragOverlay>, document.body)}
+  </DndContext>
+}
+
+function FlowStage({ stage, preference, count, active, sortable, onChange, children }: {
+  stage: number; preference?: FlowStagePreference; count: number; active: boolean; sortable: boolean
   onChange: (patch: FlowStagePreference) => void; children: ReactNode
 }) {
   const defaultName = flowStageName(stage)
@@ -134,14 +197,21 @@ function FlowStage({ stage, preference, count, active, onChange, children }: {
   const renameButton = useRef<HTMLButtonElement>(null)
   const contentId = useId()
   const titleId = useId()
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
+    useSortable({ id: stage, disabled: { draggable: !sortable, droppable: !sortable } })
 
   function closeRename() {
     setDraftName(null)
     renameButton.current?.focus()
   }
 
-  return <section className="flow-stage" aria-labelledby={titleId}>
+  return <section ref={setNodeRef} className={`flow-stage${isDragging ? ' is-dragging' : ''}`} aria-labelledby={titleId}
+    style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}>
     <div className={`flow-stage-header${collapsed && active ? ' is-active' : ''}`}>
+      {sortable && <button type="button" className="icon-button flow-grip" ref={setActivatorNodeRef}
+        {...attributes} {...listeners} aria-label={`Reorder stage: ${name}`} title="Reorder stage">
+        <GripVertical size={16} aria-hidden="true" />
+      </button>}
       <h3>
         <button type="button" className="flow-stage-toggle" aria-expanded={!collapsed} aria-controls={contentId}
           onClick={() => onChange({ collapsed: !collapsed })}>
@@ -194,7 +264,6 @@ export default function Editor({ diagram, selection, onSelect, onChange, collaps
   const flowById = new Map(flows.map((flow) => [flow.id, flow]))
   const pendingIds = new Set(newRows)
   const groups = new Map<number, string[]>()
-  const flowIndexes = new Map(flows.map((flow, index) => [flow.id, index]))
   for (const { id } of flows) {
     if (pendingIds.has(id)) continue
     const stage = editing?.id === id ? editing.stage : stages.get(id)!
@@ -202,9 +271,17 @@ export default function Editor({ diagram, selection, onSelect, onChange, collaps
     if (group) group.push(id)
     else groups.set(stage, [id])
   }
+  const stageOrder = orderFlowStages(groups.keys(), diagram.flowStageOrder)
+  const rowIds = [...stageOrder.flatMap((stage) => groups.get(stage)!), ...newRows]
+  const flowIndexes = new Map(rowIds.map((id, index) => [id, index]))
 
   function reorder(id: string, overId: string) {
     const updated = reorderFlow(diagram, id, overId)
+    if (updated !== diagram) onChange(updated)
+  }
+
+  function reorderStage(stage: number, overStage: number) {
+    const updated = reorderFlowStage(diagram, stage, overStage)
     if (updated !== diagram) onChange(updated)
   }
 
@@ -282,18 +359,21 @@ export default function Editor({ diagram, selection, onSelect, onChange, collaps
     </PanelHeader>
     <div id="flows-body" className="editor-content" ref={contentRef} hidden={collapsed}>
       <datalist id={suggestionsId}>{diagram.nodes.map((node) => <option value={node.name} key={node.id} />)}</datalist>
-      {Array.from(groups).sort(([a], [b]) => a - b).map(([stage, ids]) =>
-        <FlowStage key={stage} stage={stage} preference={diagram.flowStages?.[stage]} count={ids.length}
-          active={selection?.kind === 'flow' && ids.includes(selection.id)}
-          onChange={(patch) => onChange(updateFlowStage(diagram, stage, patch))}>
-          <SortableFlowList flowIds={ids} flowById={flowById} nodeNames={nodeNames} unit={diagram.unit}
-            contentRef={contentRef} onReorder={reorder}>
-            {ids.map((id) => renderRow(id, flowIndexes.get(id)!, ids.length > 1))}
-          </SortableFlowList>
-        </FlowStage>,
-      )}
+      <SortableFlowStages stages={stageOrder} preferences={diagram.flowStages} contentRef={contentRef} onReorder={reorderStage}>
+        {stageOrder.map((stage) => {
+          const ids = groups.get(stage)!
+          return <FlowStage key={stage} stage={stage} preference={diagram.flowStages?.[stage]} count={ids.length}
+            sortable={stageOrder.length > 1} active={selection?.kind === 'flow' && ids.includes(selection.id)}
+            onChange={(patch) => onChange(updateFlowStage(diagram, stage, patch))}>
+            <SortableFlowList flowIds={ids} flowById={flowById} nodeNames={nodeNames} unit={diagram.unit}
+              contentRef={contentRef} onReorder={reorder}>
+              {ids.map((id) => renderRow(id, flowIndexes.get(id)!, ids.length > 1))}
+            </SortableFlowList>
+          </FlowStage>
+        })}
+      </SortableFlowStages>
       {newRows.length > 0 && <ol className="flow-rows">
-        {newRows.map((id, index) => renderRow(id, flowIndexes.get(id) ?? flows.length + index, false))}
+        {newRows.map((id) => renderRow(id, flowIndexes.get(id)!, false))}
       </ol>}
       <button type="button" className="add-flow" onClick={addRow}><Plus size={17} aria-hidden="true" /> Add flow</button>
       <div className="paste-section">

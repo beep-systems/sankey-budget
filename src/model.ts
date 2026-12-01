@@ -6,6 +6,7 @@ export type FlowStagePreference = { name?: string; collapsed?: boolean }
 export type Diagram = {
   id: string; name: string; unit: string; nodes: Node[]; flows: Flow[]
   flowStages?: Record<number, FlowStagePreference>
+  flowStageOrder?: number[]
 }
 export type Workspace = { version: 1; activeId: string; diagrams: Diagram[] }
 export type Selection = { kind: 'node' | 'flow'; id: string }
@@ -136,6 +137,40 @@ function validateFlows(nodes: Node[], flows: Flow[]) {
 export function getFlowStages({ nodes, flows }: Pick<Diagram, 'nodes' | 'flows'>) {
   const edges = validateFlows(nodes, flows)
   return new Map(flows.map(({ id, source }) => [id, edges.get(source)!.stage]))
+}
+
+export function orderFlowStages(stages: Iterable<number>, savedOrder: readonly number[] = []): number[] {
+  const remaining = new Set(stages)
+  const preferred = savedOrder.filter((stage) => remaining.delete(stage))
+  return [...preferred, ...Array.from(remaining).sort((a, b) => a - b)]
+}
+
+export function orderFlows(diagram: Pick<Diagram, 'nodes' | 'flows' | 'flowStageOrder'>): Flow[] {
+  const stages = getFlowStages(diagram)
+  const byStage = new Map<number, Flow[]>()
+  for (const flow of diagram.flows) {
+    const stage = stages.get(flow.id)!
+    const group = byStage.get(stage)
+    if (group) group.push(flow)
+    else byStage.set(stage, [flow])
+  }
+  return orderFlowStages(byStage.keys(), diagram.flowStageOrder).flatMap((stage) => byStage.get(stage)!)
+}
+
+export function reorderFlowStage(diagram: Diagram, stage: number, overStage: number): Diagram {
+  if (stage === overStage) return diagram
+  const stages = new Set(getFlowStages(diagram).values())
+  if (!stages.has(stage) || !stages.has(overStage)) return diagram
+
+  const visible = orderFlowStages(stages, diagram.flowStageOrder)
+  const to = visible.indexOf(overStage)
+  const fullOrder = new Set([...(diagram.flowStageOrder ?? []), ...visible])
+  visible.splice(visible.indexOf(stage), 1)
+  visible.splice(to, 0, stage)
+  // Keep the slots of absent stages so they can return to their saved position.
+  let index = 0
+  const flowStageOrder = Array.from(fullOrder, (item) => stages.has(item) ? visible[index++] : item)
+  return { ...diagram, flowStageOrder }
 }
 
 export function flowStageName(stage: number, preference?: FlowStagePreference) {
@@ -294,7 +329,13 @@ function readDiagram(value: unknown): Diagram {
   }
   validateFlows(nodes, flows)
   const flowStages = readFlowStagePreferences(value.flowStages)
-  return { id: value.id, name: value.name, unit: value.unit, nodes, flows, ...(flowStages && { flowStages }) }
+  const flowStageOrder = Array.isArray(value.flowStageOrder)
+    ? [...new Set(value.flowStageOrder.filter((stage): stage is number => Number.isSafeInteger(stage) && stage > 0))]
+    : undefined
+  return {
+    id: value.id, name: value.name, unit: value.unit, nodes, flows,
+    ...(flowStages && { flowStages }), ...(flowStageOrder?.length && { flowStageOrder }),
+  }
 }
 
 export function readWorkspace(text: string): Workspace {
