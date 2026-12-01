@@ -2,7 +2,11 @@ import { downloadFile } from './download'
 
 export type Node = { id: string; name: string; note: string }
 export type Flow = { id: string; source: string; target: string; amount: number; note: string }
-export type Diagram = { id: string; name: string; unit: string; nodes: Node[]; flows: Flow[] }
+export type FlowStagePreference = { name?: string; collapsed?: boolean }
+export type Diagram = {
+  id: string; name: string; unit: string; nodes: Node[]; flows: Flow[]
+  flowStages?: Record<number, FlowStagePreference>
+}
 export type Workspace = { version: 1; activeId: string; diagrams: Diagram[] }
 export type Selection = { kind: 'node' | 'flow'; id: string }
 export type FlowInput = { source: string; target: string; amount: string }
@@ -102,7 +106,7 @@ function parseAmount(text: string) {
 }
 
 function validateFlows(nodes: Node[], flows: Flow[]) {
-  const edges = new Map(nodes.map(({ id }) => [id, { next: [] as string[], incoming: 0 }]))
+  const edges = new Map(nodes.map(({ id }) => [id, { next: [] as string[], incoming: 0, stage: 1 }]))
   let total = 0
   for (const { source, target, amount } of flows) {
     const from = edges.get(source)
@@ -117,13 +121,37 @@ function validateFlows(nodes: Node[], flows: Flow[]) {
   }
   const ready = Array.from(edges).filter(([, edge]) => !edge.incoming).map(([id]) => id)
   for (let index = 0; index < ready.length; index += 1) {
-    for (const target of edges.get(ready[index])!.next) {
+    const source = edges.get(ready[index])!
+    for (const target of source.next) {
       const edge = edges.get(target)!
+      edge.stage = Math.max(edge.stage, source.stage + 1)
       edge.incoming -= 1
       if (!edge.incoming) ready.push(target)
     }
   }
   if (ready.length !== nodes.length) throw new Error('The flows form a cycle. Change the source or target of one of the flows.')
+  return edges
+}
+
+export function getFlowStages({ nodes, flows }: Pick<Diagram, 'nodes' | 'flows'>) {
+  const edges = validateFlows(nodes, flows)
+  return new Map(flows.map(({ id, source }) => [id, edges.get(source)!.stage]))
+}
+
+export function flowStageName(stage: number, preference?: FlowStagePreference) {
+  return preference?.name ?? `Stage ${stage}`
+}
+
+export function updateFlowStage(diagram: Diagram, stage: number, patch: FlowStagePreference): Diagram {
+  const flowStages = { ...diagram.flowStages }
+  const preference = { ...flowStages[stage], ...patch }
+  const name = preference.name?.trim()
+  if (name || preference.collapsed) {
+    flowStages[stage] = { name: name || undefined, collapsed: preference.collapsed || undefined }
+  } else {
+    delete flowStages[stage]
+  }
+  return { ...diagram, flowStages: Object.keys(flowStages).length ? flowStages : undefined }
 }
 
 // Apply a row to a working copy. Existing nodes are matched by their exact trimmed name.
@@ -154,6 +182,22 @@ export function editFlow(diagram: Diagram, id: string, input: FlowInput) {
 
 export function removeFlow(diagram: Diagram, id: string) {
   return discardUnusedNodes({ ...diagram, flows: diagram.flows.filter((flow) => flow.id !== id) })
+}
+
+export function reorderFlow(diagram: Diagram, id: string, overId: string): Diagram {
+  if (id === overId) return diagram
+  const stages = getFlowStages(diagram)
+  const stage = stages.get(id)
+  if (stage === undefined || stage !== stages.get(overId)) return diagram
+
+  const group = diagram.flows.filter((flow) => stages.get(flow.id) === stage)
+  const from = group.findIndex((flow) => flow.id === id)
+  const to = group.findIndex((flow) => flow.id === overId)
+  const [flow] = group.splice(from, 1)
+  group.splice(to, 0, flow)
+  let index = 0
+  const flows = diagram.flows.map((item) => stages.get(item.id) === stage ? group[index++] : item)
+  return { ...diagram, flows }
 }
 
 function discardUnusedNodes(diagram: Diagram) {
@@ -222,6 +266,19 @@ function readFlow(value: unknown): Flow {
   return { id: value.id, source: value.source, target: value.target, amount: value.amount, note: value.note }
 }
 
+function readFlowStagePreferences(value: unknown): Diagram['flowStages'] {
+  if (!isRecord(value)) return undefined
+  const preferences: NonNullable<Diagram['flowStages']> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    const stage = Number(key)
+    if (!Number.isSafeInteger(stage) || stage < 1 || String(stage) !== key || !isRecord(entry)) continue
+    const name = typeof entry.name === 'string' ? entry.name.trim() : ''
+    const collapsed = entry.collapsed === true
+    if (name || collapsed) preferences[stage] = { name: name || undefined, collapsed: collapsed || undefined }
+  }
+  return Object.keys(preferences).length ? preferences : undefined
+}
+
 function readDiagram(value: unknown): Diagram {
   if (!isRecord(value) || !requiredString(value.id) || !requiredString(value.name) ||
     typeof value.unit !== 'string' || value.unit.trim() !== value.unit ||
@@ -236,7 +293,8 @@ function readDiagram(value: unknown): Diagram {
     throw new Error('The file contains duplicate IDs or node names.')
   }
   validateFlows(nodes, flows)
-  return { id: value.id, name: value.name, unit: value.unit, nodes, flows }
+  const flowStages = readFlowStagePreferences(value.flowStages)
+  return { id: value.id, name: value.name, unit: value.unit, nodes, flows, ...(flowStages && { flowStages }) }
 }
 
 export function readWorkspace(text: string): Workspace {

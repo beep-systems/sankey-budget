@@ -1,5 +1,7 @@
 import { ArrowRight, Check, CircleHelp, ListTree, PenLine } from 'lucide-react'
 import { useState } from 'react'
+import PanelHeader from './PanelHeader'
+import type { PanelControls } from './PanelHeader'
 import { changeNote, formatAmount, formatShare, message, renameNode } from './model'
 import type { Diagram, Flow, Node, Selection } from './model'
 
@@ -19,7 +21,7 @@ function Rename({ node, onRename }: { node: Node; onRename: (name: string) => vo
   </form>
 }
 
-export default function Details({ diagram, selection, storageError, onSelect, onChange }: {
+export default function Details({ diagram, selection, storageError, onSelect, onChange, collapsed, onToggle }: PanelControls & {
   diagram: Diagram; selection: Selection | null; storageError: string; onSelect: (selection: Selection) => void
   onChange: (diagram: Diagram) => void
 }) {
@@ -43,50 +45,48 @@ export default function Details({ diagram, selection, storageError, onSelect, on
     </div>
   }
 
-  return <aside className="panel details-panel" aria-labelledby="details-heading">
-    <div className="panel-header">
-      <div className="heading-group">
-        <span className="panel-icon"><ListTree size={17} /></span>
-        <h2 id="details-heading">Details</h2>
-      </div>
+  return <aside className={`panel details-panel${collapsed ? ' is-collapsed' : ''}`} aria-labelledby="details-heading">
+    <PanelHeader id="details" title="Details" icon={ListTree} side="right" collapsed={collapsed} onToggle={onToggle}>
       {selected && <span className="kind-label">{node ? 'Node' : 'Flow'}</span>}
-    </div>
-    {selected && selection ? <div className="details-content">
-      {flow && <>
-        <div className="detail-overview">
-          <h3>{nodes.get(flow.source)!.name} <ArrowRight size={15} /> {nodes.get(flow.target)!.name}</h3>
-          <div className="detail-amount">{format(flow.amount)}</div>
-          <p><strong>{formatShare(flow.amount, total(outgoing))}</strong> of outgoing flow</p>
-          <meter className="share-meter" aria-label="Share of outgoing flow" min={0} max={1}
-            value={flow.amount / total(outgoing)} />
+    </PanelHeader>
+    <div id="details-body" className="details-body" hidden={collapsed}>
+      {selected && selection ? <div className="details-content">
+        {flow && <>
+          <div className="detail-overview">
+            <h3>{nodes.get(flow.source)!.name} <ArrowRight size={15} /> {nodes.get(flow.target)!.name}</h3>
+            <div className="detail-amount">{format(flow.amount)}</div>
+            <p><strong>{formatShare(flow.amount, total(outgoing))}</strong> of outgoing flow</p>
+            <meter className="share-meter" aria-label="Share of outgoing flow" min={0} max={1}
+              value={flow.amount / total(outgoing)} />
+          </div>
+          <dl className="endpoints">
+            <div><dt>Source</dt><dd><button className="text-button" type="button"
+              onClick={() => onSelect({ kind: 'node', id: flow.source })}>{nodes.get(flow.source)!.name}</button></dd></div>
+            <div><dt>Target</dt><dd><button className="text-button" type="button"
+              onClick={() => onSelect({ kind: 'node', id: flow.target })}>{nodes.get(flow.target)!.name}</button></dd></div>
+          </dl>
+        </>}
+        {node && <>
+          <Rename key={node.id} node={node} onRename={(name) => onChange(renameNode(diagram, node.id, name))} />
+          {connections('Incoming', incoming, 'source')}
+          {connections('Outgoing', outgoing, 'target')}
+          {incoming.length > 0 && outgoing.length > 0 && <div className="balance">
+            <span>Difference</span><strong>{format(total(incoming) - total(outgoing))}</strong>
+          </div>}
+        </>}
+        <div className="notes">
+          <label htmlFor="selection-note"><PenLine size={16} /> Note</label>
+          <textarea key={`${selection.kind}-${selection.id}`} id="selection-note" rows={4} value={selected.note}
+            placeholder="Add a note…" onChange={(event) => onChange(changeNote(diagram, selection, event.target.value))} />
         </div>
-        <dl className="endpoints">
-          <div><dt>Source</dt><dd><button className="text-button" type="button"
-            onClick={() => onSelect({ kind: 'node', id: flow.source })}>{nodes.get(flow.source)!.name}</button></dd></div>
-          <div><dt>Target</dt><dd><button className="text-button" type="button"
-            onClick={() => onSelect({ kind: 'node', id: flow.target })}>{nodes.get(flow.target)!.name}</button></dd></div>
-        </dl>
-      </>}
-      {node && <>
-        <Rename key={node.id} node={node} onRename={(name) => onChange(renameNode(diagram, node.id, name))} />
-        {connections('Incoming', incoming, 'source')}
-        {connections('Outgoing', outgoing, 'target')}
-        {incoming.length > 0 && outgoing.length > 0 && <div className="balance">
-          <span>Difference</span><strong>{format(total(incoming) - total(outgoing))}</strong>
-        </div>}
-      </>}
-      <div className="notes">
-        <label htmlFor="selection-note"><PenLine size={16} /> Note</label>
-        <textarea key={`${selection.kind}-${selection.id}`} id="selection-note" rows={4} value={selected.note}
-          placeholder="Add a note…" onChange={(event) => onChange(changeNote(diagram, selection, event.target.value))} />
-      </div>
-    </div> : <div className="details-empty">
-      <CircleHelp size={21} />
-      <p>Select a node or flow in the diagram.</p>
-    </div>}
-    <footer className="details-footer">
-      {storageError ? <span className="storage-error" role="alert">{storageError}</span> :
-        <span><Check size={15} aria-hidden="true" /> Changes saved in this browser</span>}
-    </footer>
+      </div> : <div className="details-empty">
+        <CircleHelp size={21} />
+        <p>Select a node or flow in the diagram.</p>
+      </div>}
+      <footer className="details-footer">
+        {storageError ? <span className="storage-error" role="alert">{storageError}</span> :
+          <span><Check size={15} aria-hidden="true" /> Changes saved in this browser</span>}
+      </footer>
+    </div>
   </aside>
 }

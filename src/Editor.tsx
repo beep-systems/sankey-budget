@@ -1,30 +1,212 @@
-import { ArrowRight, Braces, ChevronDown, List, Plus, Trash2 } from 'lucide-react'
-import { useId, useState } from 'react'
-import { currencySymbols, defaultUnit, displayUnit, editFlow, message, newId, pasteFlows, removeFlow } from './model'
-import type { Diagram, FlowInput, Selection } from './model'
+import { closestCenter, DndContext, DragOverlay, KeyboardSensor, PointerSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core'
+import type { CollisionDetection } from '@dnd-kit/core'
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { ArrowRight, Braces, ChevronDown, GripVertical, List, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useId, useMemo, useRef, useState } from 'react'
+import type { ReactNode, RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import PanelHeader from './PanelHeader'
+import type { PanelControls } from './PanelHeader'
+import { displayUnit, editFlow, flowStageName, formatAmount, getFlowStages, message, newId, pasteFlows, removeFlow, reorderFlow, updateFlowStage } from './model'
+import type { Diagram, Flow, FlowInput, FlowStagePreference, Selection } from './model'
 
 type Draft = { input: FlowInput; error?: string }
 
-const currencyNames = new Intl.DisplayNames('en', { type: 'currency' })
-const currencies = new Map(Array.from(currencySymbols, ([code, symbol]) => {
-  const label = symbol !== code ? `${code} (${symbol})` : code
-  return [code === 'EUR' ? defaultUnit : code, `${label} — ${currencyNames.of(code)}`] as const
-}))
+function FlowRow({ id, index, input, error, unitLabel, active, autoFocus, reorderLabel, suggestionsId, onEdit, onRemove, onDetails, onLeave }: {
+  id: string; index: number; input: FlowInput; error?: string; unitLabel: string; active: boolean
+  autoFocus: boolean; reorderLabel?: string; suggestionsId: string
+  onEdit: (input: FlowInput) => void; onRemove: () => void; onDetails?: () => void; onLeave: () => void
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
+    useSortable({ id, disabled: { draggable: !reorderLabel, droppable: !reorderLabel } })
+  const errorId = error ? `error-${id}` : undefined
 
-export default function Editor({ diagram, selection, onSelect, onChange }: {
+  return <li ref={setNodeRef} className={`flow-card ${active ? 'is-active' : ''} ${isDragging ? 'is-dragging' : ''}`}
+    style={{ transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined, transition }}
+    onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) onLeave()
+    }}>
+    <div className="flow-route">
+      <input id={`source-${id}`} aria-label={`Source of flow ${index + 1}`} aria-describedby={errorId}
+        list={suggestionsId} autoComplete="off" autoFocus={autoFocus} placeholder="Source" value={input.source}
+        onChange={(event) => onEdit({ ...input, source: event.target.value })} />
+      <ArrowRight size={14} aria-hidden="true" />
+      <input aria-label={`Target of flow ${index + 1}`} aria-describedby={errorId} list={suggestionsId}
+        autoComplete="off" placeholder="Target" value={input.target}
+        onChange={(event) => onEdit({ ...input, target: event.target.value })} />
+    </div>
+    <div className="flow-controls">
+      {reorderLabel && <button type="button" ref={setActivatorNodeRef} className="icon-button flow-grip"
+        {...attributes} {...listeners} aria-label={`Reorder flow ${index + 1}: ${reorderLabel}`} title="Reorder flow">
+        <GripVertical size={16} aria-hidden="true" />
+      </button>}
+      <div className="amount-field">
+        <input aria-label={`Amount of flow ${index + 1}`} aria-describedby={errorId}
+          inputMode="decimal" placeholder="Amount" value={input.amount}
+          onChange={(event) => onEdit({ ...input, amount: event.target.value })} />
+        {unitLabel && <span title={unitLabel}>{unitLabel}</span>}
+      </div>
+      {onDetails && <button type="button" className="text-button" aria-pressed={active}
+        onClick={onDetails}>Details</button>}
+      <button type="button" className="icon-button delete-flow" aria-label={`Delete flow ${index + 1}`}
+        title="Delete flow" onClick={onRemove}><Trash2 size={16} /></button>
+    </div>
+    {error && <p className="field-error" id={errorId} role="alert">{error}</p>}
+  </li>
+}
+
+function SortableFlowList({ flowIds, flowById, nodeNames, unit, contentRef, onReorder, children }: {
+  flowIds: string[]; flowById: Map<string, Flow>; nodeNames: Map<string, string>; unit: string
+  contentRef: RefObject<HTMLDivElement | null>; onReorder: (id: string, overId: string) => void; children: ReactNode
+}) {
+  const [draggedFlow, setDraggedFlow] = useState<Flow>()
+  const sortId = useId()
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
+  const detectCollision: CollisionDetection = (args) => {
+    const pointer = args.pointerCoordinates
+    if (!pointer) return closestCenter(args)
+    const content = contentRef.current?.getBoundingClientRect()
+    const first = args.droppableRects.get(flowIds[0])
+    const last = args.droppableRects.get(flowIds[flowIds.length - 1])
+    if (!content || !first || !last || pointer.x < first.left || pointer.x > first.right ||
+      pointer.y < Math.max(first.top, content.top) || pointer.y > Math.min(last.bottom, content.bottom)) return []
+
+    const hits = pointerWithin(args)
+    return hits.length ? hits : closestCenter(args)
+  }
+
+  return <DndContext id={sortId} sensors={sensors} collisionDetection={detectCollision}
+    onDragStart={({ active }) => setDraggedFlow(flowById.get(String(active.id)))}
+    onDragEnd={({ active, over }) => {
+      setDraggedFlow(undefined)
+      if (over) onReorder(String(active.id), String(over.id))
+    }}
+    onDragCancel={() => setDraggedFlow(undefined)}
+    accessibility={{
+      screenReaderInstructions: {
+        draggable: 'Press Space or Enter to pick up a flow. Use the up and down arrow keys to move it within the stage. Press Space or Enter to drop it, or Escape to cancel.',
+      },
+      announcements: {
+        onDragStart({ active }) {
+          return `Picked up flow ${flowIds.indexOf(String(active.id)) + 1} of ${flowIds.length}.`
+        },
+        onDragOver({ over }) {
+          return over ? `Position ${flowIds.indexOf(String(over.id)) + 1} of ${flowIds.length}.` : undefined
+        },
+        onDragEnd({ over }) {
+          return over ? `Flow placed at position ${flowIds.indexOf(String(over.id)) + 1}.` : 'Reordering cancelled.'
+        },
+        onDragCancel() {
+          return 'Reordering cancelled.'
+        },
+      },
+    }}>
+    <SortableContext items={flowIds} strategy={verticalListSortingStrategy}>
+      <ol className="flow-rows">{children}</ol>
+    </SortableContext>
+    {createPortal(<DragOverlay dropAnimation={null} style={{ pointerEvents: 'none' }}>
+      {draggedFlow && <div className="flow-card flow-drag-preview" aria-hidden="true">
+        <div className="flow-route">
+          <span>{nodeNames.get(draggedFlow.source)}</span>
+          <ArrowRight size={14} />
+          <span>{nodeNames.get(draggedFlow.target)}</span>
+        </div>
+        <div className="flow-controls">
+          <GripVertical size={16} />
+          <span>{formatAmount(draggedFlow.amount, unit)}</span>
+        </div>
+      </div>}
+    </DragOverlay>, document.body)}
+  </DndContext>
+}
+
+function FlowStage({ stage, preference, count, active, onChange, children }: {
+  stage: number; preference?: FlowStagePreference; count: number; active: boolean
+  onChange: (patch: FlowStagePreference) => void; children: ReactNode
+}) {
+  const defaultName = flowStageName(stage)
+  const name = flowStageName(stage, preference)
+  const collapsed = preference?.collapsed === true
+  const [draftName, setDraftName] = useState<string | null>(null)
+  const renameButton = useRef<HTMLButtonElement>(null)
+  const contentId = useId()
+  const titleId = useId()
+
+  function closeRename() {
+    setDraftName(null)
+    renameButton.current?.focus()
+  }
+
+  return <section className="flow-stage" aria-labelledby={titleId}>
+    <div className={`flow-stage-header${collapsed && active ? ' is-active' : ''}`}>
+      <h3>
+        <button type="button" className="flow-stage-toggle" aria-expanded={!collapsed} aria-controls={contentId}
+          onClick={() => onChange({ collapsed: !collapsed })}>
+          <ChevronDown size={16} aria-hidden="true" />
+          <span id={titleId} className="flow-stage-title" title={name}>{name}</span>
+          <span className="count" aria-label={`${count} ${count === 1 ? 'flow' : 'flows'}`}>{count}</span>
+        </button>
+      </h3>
+      <button type="button" className="icon-button" ref={renameButton} aria-label={`Rename ${name}`} title="Rename stage"
+        aria-expanded={draftName !== null} onClick={() => setDraftName(draftName === null ? name : null)}>
+        <Pencil size={15} aria-hidden="true" />
+      </button>
+    </div>
+    {draftName !== null && <form className="flow-stage-rename" onSubmit={(event) => {
+      event.preventDefault()
+      const trimmed = draftName.trim()
+      onChange({ name: trimmed === defaultName ? undefined : trimmed })
+      closeRename()
+    }}>
+      <input aria-label="Stage name" placeholder={defaultName} value={draftName} autoFocus
+        onFocus={(event) => event.target.select()} onChange={(event) => setDraftName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            closeRename()
+          }
+        }} />
+      <button type="submit" className="text-button">Save</button>
+    </form>}
+    <div id={contentId} hidden={collapsed}>{!collapsed && children}</div>
+  </section>
+}
+
+export default function Editor({ diagram, selection, onSelect, onChange, collapsed, onToggle }: PanelControls & {
   diagram: Diagram; selection: Selection | null; onSelect: (selection: Selection) => void
   onChange: (diagram: Diagram) => void
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [newRows, setNewRows] = useState<string[]>([])
+  const [editing, setEditing] = useState<{ id: string; stage: number }>()
   const [pasteOpen, setPasteOpen] = useState(false)
   const [text, setText] = useState('')
   const [pasteError, setPasteError] = useState('')
+  const contentRef = useRef<HTMLDivElement>(null)
   const suggestionsId = useId()
   const unitLabel = displayUnit(diagram.unit)
-  const nodeNames = new Map(diagram.nodes.map((node) => [node.id, node.name]))
-  const flowById = new Map(diagram.flows.map((flow) => [flow.id, flow]))
-  const rowIds = [...flowById.keys(), ...newRows.filter((id) => !flowById.has(id))]
+  const { nodes, flows } = diagram
+  const stages = useMemo(() => getFlowStages({ nodes, flows }), [nodes, flows])
+  const nodeNames = new Map(nodes.map((node) => [node.id, node.name]))
+  const flowById = new Map(flows.map((flow) => [flow.id, flow]))
+  const pendingIds = new Set(newRows)
+  const groups = new Map<number, string[]>()
+  const flowIndexes = new Map(flows.map((flow, index) => [flow.id, index]))
+  for (const { id } of flows) {
+    if (pendingIds.has(id)) continue
+    const stage = editing?.id === id ? editing.stage : stages.get(id)!
+    const group = groups.get(stage)
+    if (group) group.push(id)
+    else groups.set(stage, [id])
+  }
+
+  function reorder(id: string, overId: string) {
+    const updated = reorderFlow(diagram, id, overId)
+    if (updated !== diagram) onChange(updated)
+  }
 
   function clearDraft(id: string) {
     setDrafts((previous) => {
@@ -35,21 +217,46 @@ export default function Editor({ diagram, selection, onSelect, onChange }: {
   }
 
   function change(id: string, input: FlowInput) {
+    const stage = stages.get(id)
+    if (stage !== undefined && !pendingIds.has(id)) {
+      setEditing((previous) => previous?.id === id ? previous : { id, stage })
+    }
     try {
       const updated = editFlow(diagram, id, input)
       onChange(updated)
       setDrafts((previous) => ({ ...previous, [id]: { input } }))
-      if (newRows.includes(id)) setNewRows((previous) => previous.filter((rowId) => rowId !== id))
     } catch (error) {
       setDrafts((previous) => ({ ...previous, [id]: { input, error: message(error) } }))
     }
+  }
+
+  function leaveRow(id: string) {
+    setEditing((previous) => previous?.id === id ? undefined : previous)
+    if (!flowById.has(id)) return
+    if (pendingIds.has(id)) setNewRows((previous) => previous.filter((rowId) => rowId !== id))
+    if (drafts[id] && !drafts[id].error) clearDraft(id)
+  }
+
+  function renderRow(id: string, index: number, sortable: boolean) {
+    const flow = flowById.get(id)
+    const draft = drafts[id]
+    const input = draft?.input ?? {
+      source: flow ? nodeNames.get(flow.source)! : '',
+      target: flow ? nodeNames.get(flow.target)! : '',
+      amount: flow ? String(flow.amount / 100) : '',
+    }
+    const active = selection?.kind === 'flow' && selection.id === id
+    const reorderLabel = flow && sortable ? `${nodeNames.get(flow.source)} to ${nodeNames.get(flow.target)}` : undefined
+    return <FlowRow key={id} id={id} index={index} input={input} error={draft?.error} unitLabel={unitLabel}
+      active={active} autoFocus={!flow} reorderLabel={reorderLabel} suggestionsId={suggestionsId}
+      onEdit={(updated) => change(id, updated)} onRemove={() => removeRow(id)}
+      onDetails={flow ? () => onSelect({ kind: 'flow', id }) : undefined} onLeave={() => leaveRow(id)} />
   }
 
   function addRow() {
     const id = newId()
     setNewRows((previous) => [...previous, id])
     setDrafts((previous) => ({ ...previous, [id]: { input: { source: '', target: '', amount: '' } } }))
-    requestAnimationFrame(() => document.getElementById(`source-${id}`)?.focus())
   }
 
   function removeRow(id: string) {
@@ -69,61 +276,25 @@ export default function Editor({ diagram, selection, onSelect, onChange }: {
     }
   }
 
-  return <section className="panel editor-panel" aria-labelledby="flows-heading">
-    <div className="panel-header">
-      <div className="heading-group">
-        <span className="panel-icon"><List size={17} /></span>
-        <h2 id="flows-heading">Flows</h2>
-      </div>
+  return <section className={`panel editor-panel${collapsed ? ' is-collapsed' : ''}`} aria-labelledby="flows-heading">
+    <PanelHeader id="flows" title="Flows" icon={List} side="left" collapsed={collapsed} onToggle={onToggle}>
       <span className="count" aria-label={`Flow count: ${diagram.flows.length}`}>{diagram.flows.length}</span>
-    </div>
-    <div className="editor-content">
-      <select className="currency-select" aria-label="Currency" value={diagram.unit}
-        onChange={(event) => onChange({ ...diagram, unit: event.target.value })}>
-        {!currencies.has(diagram.unit) && <option value={diagram.unit}>{diagram.unit || 'No unit'}</option>}
-        {Array.from(currencies, ([unit, label]) => <option key={unit} value={unit}>{label}</option>)}
-      </select>
+    </PanelHeader>
+    <div id="flows-body" className="editor-content" ref={contentRef} hidden={collapsed}>
       <datalist id={suggestionsId}>{diagram.nodes.map((node) => <option value={node.name} key={node.id} />)}</datalist>
-      <ol className="flow-rows">
-        {rowIds.map((id, index) => {
-          const flow = flowById.get(id)
-          const draft = drafts[id]
-          const input = draft?.input ?? {
-            source: flow ? nodeNames.get(flow.source)! : '',
-            target: flow ? nodeNames.get(flow.target)! : '',
-            amount: flow ? String(flow.amount / 100) : '',
-          }
-          const active = selection?.kind === 'flow' && selection.id === id
-          const errorId = draft?.error ? `error-${id}` : undefined
-          return <li key={id} className={`flow-card ${active ? 'is-active' : ''}`}
-            onBlur={(event) => {
-              if (flow && draft && !draft.error && !event.currentTarget.contains(event.relatedTarget)) clearDraft(id)
-            }}>
-            <div className="flow-route">
-              <input id={`source-${id}`} aria-label={`Source of flow ${index + 1}`} aria-describedby={errorId}
-                list={suggestionsId} autoComplete="off" placeholder="Source" value={input.source}
-                onChange={(event) => change(id, { ...input, source: event.target.value })} />
-              <ArrowRight size={14} aria-hidden="true" />
-              <input aria-label={`Target of flow ${index + 1}`} aria-describedby={errorId} list={suggestionsId}
-                autoComplete="off" placeholder="Target" value={input.target}
-                onChange={(event) => change(id, { ...input, target: event.target.value })} />
-            </div>
-            <div className="flow-controls">
-              <div className="amount-field">
-                <input aria-label={`Amount of flow ${index + 1}`} aria-describedby={errorId}
-                  inputMode="decimal" placeholder="Amount" value={input.amount}
-                  onChange={(event) => change(id, { ...input, amount: event.target.value })} />
-                {unitLabel && <span title={unitLabel}>{unitLabel}</span>}
-              </div>
-              {flow && <button type="button" className="text-button" aria-pressed={active}
-                onClick={() => onSelect({ kind: 'flow', id })}>Details</button>}
-              <button type="button" className="icon-button delete-flow" aria-label={`Delete flow ${index + 1}`}
-                title="Delete flow" onClick={() => removeRow(id)}><Trash2 size={16} /></button>
-            </div>
-            {draft?.error && <p className="field-error" id={errorId} role="alert">{draft.error}</p>}
-          </li>
-        })}
-      </ol>
+      {Array.from(groups).sort(([a], [b]) => a - b).map(([stage, ids]) =>
+        <FlowStage key={stage} stage={stage} preference={diagram.flowStages?.[stage]} count={ids.length}
+          active={selection?.kind === 'flow' && ids.includes(selection.id)}
+          onChange={(patch) => onChange(updateFlowStage(diagram, stage, patch))}>
+          <SortableFlowList flowIds={ids} flowById={flowById} nodeNames={nodeNames} unit={diagram.unit}
+            contentRef={contentRef} onReorder={reorder}>
+            {ids.map((id) => renderRow(id, flowIndexes.get(id)!, ids.length > 1))}
+          </SortableFlowList>
+        </FlowStage>,
+      )}
+      {newRows.length > 0 && <ol className="flow-rows">
+        {newRows.map((id, index) => renderRow(id, flowIndexes.get(id) ?? flows.length + index, false))}
+      </ol>}
       <button type="button" className="add-flow" onClick={addRow}><Plus size={17} aria-hidden="true" /> Add flow</button>
       <div className="paste-section">
         <button type="button" className="button paste-toggle" aria-expanded={pasteOpen}

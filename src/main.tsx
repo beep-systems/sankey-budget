@@ -12,8 +12,20 @@ import type { Diagram, Selection, Workspace } from './model'
 
 const storageKey = 'sankey-workbench:workspace'
 const themeKey = 'sankey-workbench:theme'
+const panelsKey = 'sankey-workbench:collapsed-panels'
 const brandMark = new URL('./budget-mark.svg?no-inline', import.meta.url).href
 type Theme = 'light' | 'dark'
+type SidePanel = 'flows' | 'details' | 'settings'
+type CollapsedPanels = Partial<Record<SidePanel, boolean>>
+
+function loadCollapsedPanels(): CollapsedPanels {
+  try {
+    const saved: CollapsedPanels | null = JSON.parse(localStorage.getItem(panelsKey) ?? 'null')
+    return { flows: saved?.flows === true, details: saved?.details === true, settings: saved?.settings === true }
+  } catch {
+    return {}
+  }
+}
 
 function loadTheme(): Theme {
   try {
@@ -37,9 +49,10 @@ function loadWorkspace(): { workspace: Workspace; stored: string | null; error: 
   }
 }
 
-function DiagramWorkspace({ diagram, storageError, onChange, chartRef }: {
+function DiagramWorkspace({ diagram, storageError, onChange, chartRef, collapsedPanels, setPanelCollapsed }: {
   diagram: Diagram; storageError: string; onChange: (diagram: Diagram) => void
   chartRef: RefObject<SVGSVGElement | null>
+  collapsedPanels: CollapsedPanels; setPanelCollapsed: (panel: SidePanel, collapsed: boolean) => void
 }) {
   const [selection, setSelection] = useState<Selection | null>(() => diagram.flows.some((flow) => flow.id === 'sample-2')
     ? { kind: 'flow', id: 'sample-2' } : null)
@@ -49,14 +62,24 @@ function DiagramWorkspace({ diagram, storageError, onChange, chartRef }: {
   const settings = useChartSettings()
   const [renderedHeight, setRenderedHeight] = useState<number>()
   const nodeIds = new Set(diagram.flows.flatMap(({ source, target }) => [source, target]))
+  const flowsCollapsed = collapsedPanels.flows === true
+  const detailsCollapsed = collapsedPanels.details === true
+  const settingsCollapsed = collapsedPanels.settings === true
+  const rightCollapsed = detailsCollapsed && settingsCollapsed
 
-  function showDetails(next: Selection) {
+  function showDetails(next: Selection, reveal = false) {
     setSelection(next)
-    if (!window.matchMedia('(max-width: 1060px)').matches) return
-    const heading = document.getElementById('details-heading')
-    if (heading && heading.getBoundingClientRect().bottom > window.innerHeight - 24) {
-      heading.scrollIntoView({ block: 'start' })
+    if (detailsCollapsed) {
+      if (!reveal) return
+      setPanelCollapsed('details', false)
     }
+    if (!window.matchMedia('(max-width: 1060px)').matches) return
+    requestAnimationFrame(() => {
+      const heading = document.getElementById('details-heading')
+      if (heading && heading.getBoundingClientRect().bottom > window.innerHeight - 24) {
+        heading.scrollIntoView({ block: 'start' })
+      }
+    })
   }
 
   return <>
@@ -78,14 +101,19 @@ function DiagramWorkspace({ diagram, storageError, onChange, chartRef }: {
         <p>{countLabel(nodeIds.size, 'node')} <span>·</span> {countLabel(diagram.flows.length, 'flow')}</p>
       </div>
     </div>
-    <div className="workspace-grid">
-      <Editor diagram={diagram} selection={activeSelection} onSelect={showDetails} onChange={onChange} />
+    {detailsCollapsed && storageError && <div className="banner" role="alert">{storageError}</div>}
+    <div className={`workspace-grid${flowsCollapsed ? ' is-left-collapsed' : ''}${rightCollapsed ? ' is-right-collapsed' : ''}`}>
+      <Editor diagram={diagram} selection={activeSelection} onSelect={(next) => showDetails(next, true)} onChange={onChange}
+        collapsed={flowsCollapsed} onToggle={() => setPanelCollapsed('flows', !flowsCollapsed)} />
       <Chart diagram={diagram} selection={activeSelection} onSelect={showDetails} svgRef={chartRef}
         settings={settings} onHeightChange={setRenderedHeight} />
       <div className="workspace-sidebar">
         <Details diagram={diagram} selection={activeSelection} storageError={storageError}
-          onSelect={setSelection} onChange={onChange} />
-        <ChartSettings settings={settings} renderedHeight={renderedHeight} />
+          onSelect={setSelection} onChange={onChange} collapsed={detailsCollapsed}
+          onToggle={() => setPanelCollapsed('details', !detailsCollapsed)} />
+        <ChartSettings settings={settings} renderedHeight={renderedHeight} unit={diagram.unit}
+          onUnitChange={(unit) => onChange({ ...diagram, unit })} collapsed={settingsCollapsed}
+          onToggle={() => setPanelCollapsed('settings', !settingsCollapsed)} />
       </div>
     </div>
   </>
@@ -97,6 +125,7 @@ function countLabel(count: number, noun: string) {
 
 function App() {
   const [theme, setTheme] = useState(loadTheme)
+  const [collapsedPanels, setCollapsedPanels] = useState(loadCollapsedPanels)
   const [initial] = useState(loadWorkspace)
   const [workspace, setWorkspace] = useState(initial.workspace)
   const [storageError, setStorageError] = useState(initial.error)
@@ -115,6 +144,16 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
+
+  useEffect(() => {
+    try { localStorage.setItem(panelsKey, JSON.stringify(collapsedPanels)) } catch {
+      // The current panel layout still works when browser storage is blocked.
+    }
+  }, [collapsedPanels])
+
+  function setPanelCollapsed(panel: SidePanel, collapsed: boolean) {
+    setCollapsedPanels((previous) => ({ ...previous, [panel]: collapsed }))
+  }
 
   function toggleTheme() {
     const next = isDark ? 'light' : 'dark'
@@ -217,11 +256,12 @@ function App() {
     <main>
       {fileError && <div className="banner" role="alert"><span>{fileError}</span>
         <button type="button" className="text-button" onClick={() => setFileError('')}>Dismiss</button></div>}
-      <DiagramWorkspace key={diagram.id} diagram={diagram} storageError={storageError} chartRef={chartRef} onChange={(updated) => {
-        setWorkspace((previous) => ({
-          ...previous, diagrams: previous.diagrams.map((item) => item.id === updated.id ? updated : item),
-        }))
-      }} />
+      <DiagramWorkspace key={diagram.id} diagram={diagram} storageError={storageError} chartRef={chartRef}
+        collapsedPanels={collapsedPanels} setPanelCollapsed={setPanelCollapsed} onChange={(updated) => {
+          setWorkspace((previous) => ({
+            ...previous, diagrams: previous.diagrams.map((item) => item.id === updated.id ? updated : item),
+          }))
+        }} />
     </main>
     {creating && <NewDiagram name={newName} onName={setNewName} onClose={() => { setCreating(false); setNewName('') }}
       onCreate={() => { addDiagram(createDiagram(newName.trim())); setCreating(false); setNewName('') }} />}
