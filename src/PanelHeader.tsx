@@ -23,7 +23,7 @@ export default function PanelHeader({ id, title, icon: Icon, side, collapsed, on
           <span className="panel-icon"><Icon size={17} aria-hidden="true" /></span>
           <span className="panel-toggle-label">{title}</span>
         </>}
-        <Chevron size={17} aria-hidden="true" />
+        {!collapsed && <Chevron size={17} aria-hidden="true" />}
       </button>
     </div>
   </div>
