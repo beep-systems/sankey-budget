@@ -167,6 +167,8 @@ svg { flex: none; vertical-align: middle; }
 .theme-toggle { padding-inline: 9px; }
 .button.primary { background: var(--primary); border-color: var(--primary); color: white; }
 .button.primary:hover:not(:disabled) { background: var(--primary-hover); }
+.button.danger { color: var(--danger); }
+.button.danger:hover:not(:disabled) { background: var(--danger-bg); }
 .project-picker { position: relative; min-width: 0; }
 .project-picker select { appearance: none; padding-right: 32px; width: min(220px, 38vw); text-overflow: ellipsis; }
 .project-picker svg { position: absolute; pointer-events: none; right: 10px; top: 11px; color: var(--muted); }

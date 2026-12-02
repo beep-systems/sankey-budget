@@ -44,6 +44,20 @@ export function createWorkspace(): Workspace {
   return { version: 1, activeId: diagram.id, diagrams: [diagram] }
 }
 
+export function removeDiagram(workspace: Workspace, id: string): Workspace {
+  const index = workspace.diagrams.findIndex((diagram) => diagram.id === id)
+  if (index < 0) return workspace
+  if (workspace.diagrams.length === 1) {
+    const diagram = createDiagram('Untitled budget')
+    return { version: 1, activeId: diagram.id, diagrams: [diagram] }
+  }
+  const diagrams = workspace.diagrams.filter((diagram) => diagram.id !== id)
+  const activeId = workspace.activeId === id
+    ? diagrams[Math.min(index, diagrams.length - 1)].id
+    : workspace.activeId
+  return { ...workspace, activeId, diagrams }
+}
+
 function translateOriginalSample(diagram: Diagram): Diagram {
   const originalNodes = ['Зарплата', 'Бюджет', 'Подработка', 'Жильё', 'Расходы', 'Накопления']
   const originalNote = 'Аренда и коммунальные услуги.'

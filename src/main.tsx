@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ArrowUpFromLine, Check, ChevronDown, Moon, Pencil, Plus, Sun } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, Check, ChevronDown, Moon, Pencil, Plus, Sun, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -7,7 +7,7 @@ import ChartSettings, { useChartSettings } from './ChartSettings'
 import Details from './Details'
 import { downloadDiagramImage } from './download'
 import Editor from './Editor'
-import { createDiagram, createWorkspace, downloadDiagram, importDiagram, message, readWorkspace } from './model'
+import { createDiagram, createWorkspace, downloadDiagram, importDiagram, message, readWorkspace, removeDiagram } from './model'
 import type { Diagram, Selection, Workspace } from './model'
 
 const storageKey = 'sankey-workbench:workspace'
@@ -134,6 +134,7 @@ function App() {
   const [savingImage, setSavingImage] = useState(false)
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
+  const [deleting, setDeleting] = useState(false)
   const filePicker = useRef<HTMLInputElement>(null)
   const chartRef = useRef<SVGSVGElement>(null)
   const lastSaved = useRef(initial.stored)
@@ -229,6 +230,7 @@ function App() {
             <ChevronDown size={15} aria-hidden="true" />
           </div>
           <button className="button primary" type="button" onClick={() => setCreating(true)}><Plus size={17} /> New</button>
+          <button className="button danger" type="button" onClick={() => setDeleting(true)}><Trash2 size={17} /> Delete</button>
         </div>
         <div className="file-actions">
           <input type="file" ref={filePicker} accept=".json,application/json" hidden aria-label="Diagram file"
@@ -265,6 +267,9 @@ function App() {
     </main>
     {creating && <NewDiagram name={newName} onName={setNewName} onClose={() => { setCreating(false); setNewName('') }}
       onCreate={() => { addDiagram(createDiagram(newName.trim())); setCreating(false); setNewName('') }} />}
+    {deleting && <DeleteDiagram name={diagram.name} last={workspace.diagrams.length === 1}
+      onClose={() => setDeleting(false)}
+      onDelete={() => { setWorkspace(previous => removeDiagram(previous, previous.activeId)); setDeleting(false) }} />}
   </>
 }
 
@@ -281,6 +286,23 @@ function NewDiagram({ name, onName, onCreate, onClose }: {
       <div className="dialog-actions">
         <button className="button" type="button" onClick={onClose}>Cancel</button>
         <button className="button primary" type="submit" disabled={!name.trim()}>Create</button>
+      </div>
+    </form>
+  </dialog>
+}
+
+function DeleteDiagram({ name, last, onDelete, onClose }: {
+  name: string; last: boolean; onDelete: () => void; onClose: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => { dialog.current?.showModal() }, [])
+  return <dialog ref={dialog} aria-labelledby="delete-diagram-title" onCancel={onClose}>
+    <form onSubmit={(event) => { event.preventDefault(); onDelete() }}>
+      <h2 id="delete-diagram-title">Delete diagram</h2>
+      <p>Delete “{name}”? This cannot be undone.{last && ' A new empty budget will replace it.'}</p>
+      <div className="dialog-actions">
+        <button className="button" type="button" autoFocus onClick={onClose}>Cancel</button>
+        <button className="button danger" type="submit">Delete</button>
       </div>
     </form>
   </dialog>
